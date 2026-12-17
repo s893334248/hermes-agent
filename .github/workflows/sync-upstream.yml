@@ -8,6 +8,11 @@ on:
 
 permissions:
   contents: write
+  workflows: write
+
+concurrency:
+  group: sync-fork
+  cancel-in-progress: false
 
 jobs:
   sync:
