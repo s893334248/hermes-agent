@@ -113,6 +113,7 @@ jobs:
           {
             echo "From: $user"
             echo "To: $to"
+            echo "Date: $(date -R)"
             echo "Subject: =?UTF-8?B?$subj_b64?="
             echo "MIME-Version: 1.0"
             echo "Content-Type: text/plain; charset=UTF-8"
