@@ -16,15 +16,118 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    outputs:
+      result: ${{ steps.merge.outputs.result }}
+      detail: ${{ steps.merge.outputs.detail }}
     steps:
       - name: Sync upstream main branch
+        id: merge
         # SYNC_TOKEN 需要 Contents: read/write 与 Workflows: read/write。
         # GITHUB_TOKEN 没有 workflow 权限，上游改 .github/workflows 时会被 422 拒绝。
         run: |
-          gh api \
+          set +e
+          out=$(gh api \
             --method POST \
             -H "Accept: application/vnd.github+json" \
-            repos/${{ github.repository }}/merge-upstream \
-            -f branch="main"
+            "repos/${GITHUB_REPOSITORY}/merge-upstream" \
+            -f branch="main" 2>&1)
+          code=$?
+
+          echo "$out"
+          echo "result=success" >> "$GITHUB_OUTPUT"
+          if [ $code -ne 0 ]; then
+            echo "result=failure" >> "$GITHUB_OUTPUT"
+          fi
+
+          {
+            echo "detail<<__SYNC_DETAIL_EOF__"
+            echo "$out"
+            echo "__SYNC_DETAIL_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
+          exit $code
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+
+  notify:
+    needs: sync
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: 发送邮件（成功、失败都发）
+        # 需要配置 Secrets：MAIL_USERNAME（发件邮箱）、MAIL_PASSWORD（SMTP 授权码）。
+        # 可选：MAIL_HOST（默认 smtp.qq.com）、MAIL_PORT（默认 465）、MAIL_TO（默认发给 MAIL_USERNAME 自己）。
+        # 没配 Secrets 时本步骤只打一条提示，不影响同步结果。
+        env:
+          SYNC_RESULT: ${{ needs.sync.outputs.result }}
+          SYNC_DETAIL: ${{ needs.sync.outputs.detail }}
+          SYNC_JOB_RESULT: ${{ needs.sync.result }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TRIGGER: ${{ github.event_name }}
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          MAIL_HOST: ${{ secrets.MAIL_HOST }}
+          MAIL_PORT: ${{ secrets.MAIL_PORT }}
+        run: |
+          user="$MAIL_USERNAME"
+          pass="$MAIL_PASSWORD"
+          to="$MAIL_TO"
+          [ -n "$to" ] || to="$user"
+
+          if [ -z "$user" ] || [ -z "$pass" ]; then
+            echo "::notice::未配置 MAIL_USERNAME / MAIL_PASSWORD，本次跳过邮件发送。"
+            exit 0
+          fi
+
+          result="$SYNC_RESULT"
+          [ -n "$result" ] || result="$SYNC_JOB_RESULT"
+          if [ "$result" = "success" ]; then
+            tag="成功"
+          else
+            tag="失败"
+          fi
+
+          case "$TRIGGER" in
+            schedule) mode="定时任务（每天北京时间 08:00）" ;;
+            workflow_dispatch) mode="手动触发" ;;
+            *) mode="$TRIGGER" ;;
+          esac
+
+          detail="${SYNC_DETAIL:-（空）}"
+          subject="[$tag] $REPO 上游同步"
+          body=$(printf '仓库：%s\n结果：%s\n触发方式：%s\n运行详情：%s\n\n返回内容：\n%s\n' \
+            "$REPO" "$tag" "$mode" "$RUN_URL" "$detail")
+
+          host="${MAIL_HOST:-smtp.qq.com}"
+          port="${MAIL_PORT:-465}"
+
+          chmod 600 /dev/null 2>/dev/null || true
+          printf 'machine %s\nlogin %s\npassword %s\n' "$host" "$user" "$pass" > "$HOME/.netrc"
+          chmod 600 "$HOME/.netrc"
+
+          subj_b64=$(printf '%s' "$subject" | base64 -w 0)
+          body_b64=$(printf '%s' "$body" | base64 -w 0)
+
+          {
+            echo "From: $user"
+            echo "To: $to"
+            echo "Subject: =?UTF-8?B?$subj_b64?="
+            echo "MIME-Version: 1.0"
+            echo "Content-Type: text/plain; charset=UTF-8"
+            echo "Content-Transfer-Encoding: base64"
+            echo
+            printf '%s\n' "$body_b64" | fold -w 76
+          } > mail.eml
+
+          if curl --silent --show-error --ssl-reqd \
+              --netrc-file "$HOME/.netrc" \
+              --url "smtps://$host:$port" \
+              --mail-from "$user" \
+              --mail-rcpt "$to" \
+              --upload-file mail.eml; then
+            echo "邮件已发送到 $to"
+          else
+            echo "::warning::邮件发送失败（SMTP $host:$port），同步结果不受影响。"
+          fi
