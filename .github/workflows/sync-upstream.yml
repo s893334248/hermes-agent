@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: write
-  workflows: write
 
 concurrency:
   group: sync-fork
@@ -19,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Sync upstream main branch
+        # SYNC_TOKEN 需要 Contents: read/write 与 Workflows: read/write。
+        # GITHUB_TOKEN 没有 workflow 权限，上游改 .github/workflows 时会被 422 拒绝。
         run: |
           gh api \
             --method POST \
@@ -26,4 +27,4 @@ jobs:
             repos/${{ github.repository }}/merge-upstream \
             -f branch="main"
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
