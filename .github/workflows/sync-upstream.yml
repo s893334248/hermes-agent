@@ -2,9 +2,9 @@ name: Sync Fork
 
 on:
   schedule:
-    # UTC 21:30 = 北京时间 05:30。GitHub 定时任务实测会晚 2.5 小时左右才落地，
-    # 前移后邮件约在北京时间 08:00~08:30 到达，符合「早上 8 点左右」的预期。
-    - cron: '30 21 * * *'
+    # UTC 21:00 = 北京时间 05:00。GitHub 定时任务实测会晚 4~5 小时才落地，
+    # 实际跑起来大约在北京时间 09:00~10:00。
+    - cron: '0 21 * * *'
   workflow_dispatch:
 
 permissions:
@@ -91,7 +91,7 @@ jobs:
           fi
 
           case "$TRIGGER" in
-            schedule) mode="定时任务（每天北京时间约 08:00）" ;;
+            schedule) mode="定时任务（每天北京时间约 05:00 触发）" ;;
             workflow_dispatch) mode="手动触发" ;;
             *) mode="$TRIGGER" ;;
           esac
