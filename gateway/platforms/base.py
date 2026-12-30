@@ -433,8 +433,8 @@ from gateway.platforms.helpers import (
 from gateway.platforms.base_post_delivery import run_post_delivery_callback, turn_run_generation
 from gateway.platforms.base_delivery_ledger import (
     finalize_final_obligation, is_peer_wait, ledger_attempted, ledger_bracket, record_final_obligation, redeliver_after_peer_wrote, send_ledgered_final)
-from gateway.platforms.base_exec_approval import (  # approval_kind(_scope) / is_schedule_kind / ea_key / ea_t / code_fence: published to adapters
-    approval_expired_text, approval_kind, is_schedule_kind, approval_timeout_seconds, approval_kind_scope, ea_action_labels, ea_default_reason_text, ea_header_text, ea_key, ea_t,
+from gateway.platforms.base_exec_approval import (  # approval_kind(_scope) / is_schedule_kind / is_prose_kind / ea_key / ea_t / code_fence: published to adapters
+    approval_expired_text, approval_kind, is_schedule_kind, is_prose_kind, approval_timeout_seconds, approval_kind_scope, ea_action_labels, ea_default_reason_text, ea_header_text, ea_key, ea_t,
     ea_reason_label_text, ea_smart_deny_line_text, exec_approval_cmd_budget, format_approval_deadline_line,
     card_shows_whole_command, code_fence, render_exec_approval, ExecApprovalPrompt)
 from gateway.platforms.base_streaming_tts import (
@@ -612,7 +612,7 @@ def _write_cache_file(cache_dir: Path, prefix: str, ext: str, data: bytes) -> st
     platforms where POSIX mode bits are advisory (Windows): falls back to a
     plain write rather than failing the media write.
     """
-    filepath = cache_dir / f"{prefix}_{uuid.uuid4().hex[:12]}{ext}"
+    filepath = cache_dir / fit_name_component("", f"{prefix}_{uuid.uuid4().hex[:12]}{ext}")
     try:
         fd = os.open(str(filepath), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     except OSError:
@@ -1528,7 +1528,8 @@ class SendResult:
     message_id: Optional[str] = None
     error: Optional[str] = None
     # Adapter-specific metadata. Contracts: raw_response["partial_overflow"] (Telegram edit-overflow partial: the stream
-    # consumer sends the missing tail); raw_response["failure_notice_sent"] (a failed media send already posted a notice).
+    # consumer sends the missing tail); on a failed media send, raw_response["failure_notice_sent"] (the adapter posted a
+    # notice) or ["caption_sent"] (only the caption is in the chat).
     raw_response: Any = None
     retryable: bool = False  # transient connection error — base retries automatically
     retry_after: Optional[float] = None  # server-requested delay (Telegram FloodWait) beats our backoff
@@ -2873,9 +2874,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                                          reply_to=reply_to, metadata=shown_metadata)
         if result is not None:
             return result
-        if caption:
-            await self.send(chat_id, caption, reply_to=reply_to, metadata=metadata)
-        return SendResult(success=False, error=notice)
+        sent = await self.send(chat_id, caption, reply_to=reply_to, metadata=metadata) if caption else None
+        return SendResult(success=False, error=notice, raw_response={"caption_sent": True} if sent and sent.success else None)
 
     def warning_text(self, visible: str, hidden: Optional[str] = "", *, logical_platform=None, chat_id=None, metadata=None) -> Optional[str]:
         """Project mixed content: the diagnostic variant when visible, else the requested remainder.
